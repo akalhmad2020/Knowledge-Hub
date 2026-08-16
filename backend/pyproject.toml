@@ -14,8 +14,32 @@ dependencies = [
     "uvicorn[standard]",
     "pydantic",
     "pydantic-settings",
-]
+    "email-validator",
 
+    "sqlalchemy",
+    "asyncpg",
+    "psycopg[binary]",
+    "alembic",
+
+    "pwdlib[argon2]",
+    "PyJWT[crypto]",
+
+    "sentence-transformers==5.6.0",
+    "scikit-learn==1.7.2",
+    "numpy==1.26.4",
+    "scipy==1.15.3",
+
+    "qdrant-client",
+
+    "arq==0.28.0",
+
+    "pymupdf==1.28.2",
+    "python-multipart",
+
+    "httpx",
+    "ollama==0.6.2",
+    "rank-bm25==0.2.2",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -36,6 +60,7 @@ pythonpath = [
 ]
 
 asyncio_mode = "auto"
+asyncio_default_test_loop_scope = "session"
 
 
 [tool.ruff]
@@ -61,6 +86,7 @@ select = [
 
 ignore = [
     "E501",
+    "B008",
 ]
 
 

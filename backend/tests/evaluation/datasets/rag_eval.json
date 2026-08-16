@@ -1,0 +1,23 @@
+[
+  {
+    "id": "olly-qualifications",
+    "question": "What qualifications does Olly Richards have?",
+    "expected_document_id": "a1709fb2-6276-4952-a279-6ebcc9bf4644",
+    "expected_chunk_indices": [1],
+    "should_answer": true
+  },
+  {
+    "id": "olly-identity",
+    "question": "Who is Olly Richards?",
+    "expected_document_id": "a1709fb2-6276-4952-a279-6ebcc9bf4644",
+    "expected_chunk_indices": [1],
+    "should_answer": true
+  },
+  {
+    "id": "japan-capital",
+    "question": "What is the capital of Japan?",
+    "expected_document_id": null,
+    "expected_chunk_indices": [],
+    "should_answer": false
+  }
+]
