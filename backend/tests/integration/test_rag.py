@@ -1,10 +1,11 @@
-import asyncio
 from uuid import UUID
 
 import pytest
 
-from app.modules.rag.service import RAGResult, RAGService
-
+from app.modules.rag.service import (
+    RAGResult,
+    RAGService,
+)
 
 TENANT_ID = UUID(
     "a750a086-4e2f-4176-8485-c56281c9a6e0"
@@ -14,48 +15,18 @@ KNOWLEDGE_BASE_ID = UUID(
     "91c0400a-06d5-4d40-b9b8-b825d0bfbb7b"
 )
 
-QUESTION = "What qualifications does Olly Richards have?"
+QUESTION = (
+    "What qualifications does Olly Richards have?"
+)
 
 
 @pytest.mark.asyncio
 async def test_rag_pipeline() -> None:
     """
     Integration test for the complete RAG pipeline.
-
-    Pipeline:
-
-        Question
-            ↓
-        Embedding
-            ↓
-        Qdrant Retrieval
-            ↓
-        Candidate Chunks
-            ↓
-        Cross-Encoder Reranking
-            ↓
-        Relevance Filtering
-            ↓
-        Confidence Evaluation
-            ↓
-        Context Management
-            ↓
-        Prompt Builder
-            ↓
-        Ollama
-            ↓
-        Final Answer
     """
 
-    # ==================================================
-    # 1. Create RAG service
-    # ==================================================
-
     rag = RAGService()
-
-    # ==================================================
-    # 2. Execute complete RAG pipeline
-    # ==================================================
 
     result = await rag.answer(
         question=QUESTION,
@@ -65,24 +36,24 @@ async def test_rag_pipeline() -> None:
         final_k=5,
     )
 
-    # ==================================================
-    # 3. Validate result type
-    # ==================================================
+    # =========================================================
+    # Result
+    # =========================================================
 
     assert isinstance(
         result,
         RAGResult,
     )
 
-    # ==================================================
-    # 4. Validate question
-    # ==================================================
+    # =========================================================
+    # Question
+    # =========================================================
 
     assert result.question == QUESTION
 
-    # ==================================================
-    # 5. Validate answer
-    # ==================================================
+    # =========================================================
+    # Answer
+    # =========================================================
 
     assert isinstance(
         result.answer,
@@ -91,9 +62,9 @@ async def test_rag_pipeline() -> None:
 
     assert result.answer.strip()
 
-    # ==================================================
-    # 6. Validate confidence
-    # ==================================================
+    # =========================================================
+    # Confidence
+    # =========================================================
 
     assert result.confidence is not None
 
@@ -109,30 +80,21 @@ async def test_rag_pipeline() -> None:
         bool,
     )
 
-    # ==================================================
-    # 7. Validate chunks
-    # ==================================================
+    # =========================================================
+    # Chunks
+    # =========================================================
 
     assert isinstance(
         result.chunks,
         list,
     )
 
-    # If the system decided that it can answer,
-    # relevant chunks must exist.
-
     if result.confidence.can_answer:
-
         assert result.chunks
 
-        assert (
-            len(result.chunks)
-            <= 5
-        )
+        assert len(result.chunks) <= 5
 
         for chunk in result.chunks:
-
-            assert chunk.text
             assert chunk.text.strip()
 
             assert isinstance(
@@ -152,9 +114,9 @@ async def test_rag_pipeline() -> None:
 
             assert chunk.reranker_score is not None
 
-    # ==================================================
-    # 8. Display result
-    # ==================================================
+    # =========================================================
+    # Debug output
+    # =========================================================
 
     print("\n" + "=" * 80)
     print("RAG PIPELINE TEST")
@@ -172,8 +134,7 @@ async def test_rag_pipeline() -> None:
     print("-" * 80)
 
     print(
-        f"Level: "
-        f"{result.confidence.level}"
+        f"Level: {result.confidence.level}"
     )
 
     print(
@@ -205,18 +166,12 @@ async def test_rag_pipeline() -> None:
     print("-" * 80)
 
     if not result.chunks:
-
-        print(
-            "No relevant sources found."
-        )
-
+        print("No relevant sources found.")
     else:
-
         for index, chunk in enumerate(
             result.chunks,
             start=1,
         ):
-
             reranker_score = (
                 "N/A"
                 if chunk.reranker_score is None
@@ -234,22 +189,3 @@ async def test_rag_pipeline() -> None:
             )
 
     print("\n" + "=" * 80)
-
-
-# ======================================================
-# Optional direct execution
-# ======================================================
-
-
-async def main() -> None:
-    """
-    Allows running the integration test manually:
-
-        python tests/integration/test_rag.py
-    """
-
-    await test_rag_pipeline()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

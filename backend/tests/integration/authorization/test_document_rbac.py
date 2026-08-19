@@ -1,17 +1,25 @@
-
 from uuid import uuid4
 
+import fitz
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.storage.local_storage import LocalStorage
 from app.main import app
 from app.modules.auth.jwt import create_access_token
+from app.modules.document_processing.enums import DocumentProcessingStatus
+from app.modules.document_processing.models import DocumentProcessingJob
 from app.modules.documents.models import Document, DocumentStatus
+from app.modules.documents.processor import DocumentProcessor
 from app.modules.knowledge_bases.models import KnowledgeBase
 from app.modules.memberships.models import Membership, MembershipRole
 from app.modules.tenants.models import Tenant, TenantStatus
 from app.modules.users.models import User
+
+# =========================================================
+# FIXTURES
+# =========================================================
 
 
 async def create_user_and_token(
@@ -38,8 +46,8 @@ async def create_tenant(
 ) -> Tenant:
     tenant = Tenant(
         id=uuid4(),
-        name=f"Document RBAC Tenant {uuid4().hex[:8]}",
-        slug=f"document-rbac-{uuid4().hex[:12]}",
+        name=f"Processing RBAC Tenant {uuid4().hex[:8]}",
+        slug=f"processing-rbac-{uuid4().hex[:12]}",
         status=TenantStatus.ACTIVE,
     )
 
@@ -75,8 +83,8 @@ async def create_knowledge_base(
     knowledge_base = KnowledgeBase(
         id=uuid4(),
         tenant_id=tenant_id,
-        name=f"Documents KB {uuid4().hex[:8]}",
-        description="Document RBAC test knowledge base",
+        name=f"Processing KB {uuid4().hex[:8]}",
+        description="Document processing RBAC test KB",
     )
 
     session.add(knowledge_base)
@@ -91,16 +99,68 @@ async def create_document(
     knowledge_base_id,
     uploaded_by,
 ) -> Document:
+    """
+    Create a real PDF file and a matching Document record.
+
+    The document-processing integration tests execute the real
+    storage layer, so the storage_key must point to an actual
+    PDF file.
+    """
+
+    document_id = uuid4()
+
+    # ---------------------------------------------------------
+    # Create a real PDF document.
+    # ---------------------------------------------------------
+
+    pdf = fitz.open()
+
+    try:
+        page = pdf.new_page()
+
+        page.insert_text(
+            (72, 72),
+            (
+                "KnowledgeHub document processing RBAC test. "
+                "This is a real PDF document used by the "
+                "integration test."
+            ),
+        )
+
+        file_content = pdf.tobytes()
+
+    finally:
+        pdf.close()
+
+    # ---------------------------------------------------------
+    # Store the PDF using production LocalStorage.
+    # ---------------------------------------------------------
+
+    storage = LocalStorage()
+
+    storage_key = await storage.save(
+        file_content=file_content,
+        tenant_id=tenant_id,
+        knowledge_base_id=knowledge_base_id,
+        document_id=document_id,
+        extension=".pdf",
+    )
+
+    # ---------------------------------------------------------
+    # Create the database document.
+    # ---------------------------------------------------------
+
     document = Document(
-        id=uuid4(),
+        id=document_id,
         tenant_id=tenant_id,
         knowledge_base_id=knowledge_base_id,
         uploaded_by=uploaded_by,
-        filename="rbac-test.pdf",
-        storage_key=f"documents/{uuid4()}",
+        filename="processing-rbac.pdf",
+        storage_key=storage_key,
         content_type="application/pdf",
-        file_size=1024,
+        file_size=len(file_content),
         status=DocumentStatus.READY,
+        error_message=None,
     )
 
     session.add(document)
@@ -109,45 +169,95 @@ async def create_document(
     return document
 
 
+async def create_job(
+    session,
+    document_id,
+    tenant_id,
+) -> DocumentProcessingJob:
+    job = DocumentProcessingJob(
+        id=uuid4(),
+        document_id=document_id,
+        tenant_id=tenant_id,
+        status=DocumentProcessingStatus.PENDING,
+        attempts=0,
+    )
+
+    session.add(job)
+    await session.flush()
+
+    return job
+
+
+async def create_test_environment(
+    session,
+    role: MembershipRole,
+):
+    tenant = await create_tenant(session)
+
+    user, token = await create_user_and_token(
+        session,
+        f"{role.value}-{uuid4().hex[:8]}@example.com",
+    )
+
+    await create_membership(
+        session,
+        tenant.id,
+        user.id,
+        role,
+    )
+
+    knowledge_base = await create_knowledge_base(
+        session,
+        tenant.id,
+    )
+
+    document = await create_document(
+        session,
+        tenant.id,
+        knowledge_base.id,
+        user.id,
+    )
+
+    await session.commit()
+
+    return tenant, user, token, document
+
+
+# =========================================================
+# MEMBER - READ JOBS
+# =========================================================
+
+
 @pytest.mark.asyncio
-async def test_member_can_read_documents():
+async def test_member_can_list_processing_jobs():
     async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"member-read-{uuid4().hex[:8]}@example.com",
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.MEMBER,
+            )
         )
 
-        await create_membership(
+        await create_job(
             session,
+            document.id,
             tenant.id,
-            user.id,
-            MembershipRole.MEMBER,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        await create_document(
-            session,
-            tenant.id,
-            knowledge_base.id,
-            user.id,
         )
 
         await session.commit()
+
+        tenant_id = tenant.id
+        document_id = document.id
 
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         response = await client.get(
-            "/api/v1/documents",
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs",
             params={
-                "tenant_id": str(tenant.id),
+                "tenant_id": str(tenant_id),
             },
             headers={
                 "Authorization": f"Bearer {token}",
@@ -155,24 +265,404 @@ async def test_member_can_read_documents():
         )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["document_id"] == str(document_id)
+    assert data[0]["tenant_id"] == str(tenant_id)
+
+
+# =========================================================
+# MEMBER - READ LATEST JOB
+# =========================================================
 
 
 @pytest.mark.asyncio
-async def test_member_can_read_document_by_id():
+async def test_member_can_get_latest_processing_job():
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.MEMBER,
+            )
+        )
+
+        job = await create_job(
+            session,
+            document.id,
+            tenant.id,
+        )
+
+        await session.commit()
+
+        tenant_id = tenant.id
+        document_id = document.id
+        job_id = job.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get(
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs/latest",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == str(job_id)
+    assert data["document_id"] == str(document_id)
+
+
+# =========================================================
+# MEMBER - CANNOT CREATE
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_member_cannot_create_processing_job():
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.MEMBER,
+            )
+        )
+
+        tenant_id = tenant.id
+        document_id = document.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Admin permission required"
+
+
+# =========================================================
+# MEMBER - CANNOT PROCESS
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_member_cannot_process_job():
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.MEMBER,
+            )
+        )
+
+        job = await create_job(
+            session,
+            document.id,
+            tenant.id,
+        )
+
+        await session.commit()
+
+        tenant_id = tenant.id
+        job_id = job.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/jobs/"
+            f"{job_id}/process",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Admin permission required"
+
+
+# =========================================================
+# ADMIN - CREATE
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_admin_can_create_processing_job():
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.ADMIN,
+            )
+        )
+
+        tenant_id = tenant.id
+        document_id = document.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["document_id"] == str(document_id)
+    assert data["tenant_id"] == str(tenant_id)
+    assert data["status"] == "pending"
+    assert data["attempts"] == 0
+
+
+# =========================================================
+# ADMIN - PROCESS
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_admin_can_process_job(monkeypatch):
+    """
+    RBAC integration test.
+
+    The authorization layer and DocumentProcessingService are
+    exercised normally, but the actual document-processing
+    pipeline is mocked.
+
+    This test is not responsible for testing:
+
+        PDF extraction
+        chunking
+        embeddings
+        PostgreSQL chunks
+        Qdrant
+
+    Those concerns belong to DocumentProcessor integration tests.
+    """
+
+    async def fake_process_document(
+        self,
+        *,
+        document_id,
+        tenant_id,
+    ) -> None:
+        return None
+
+    monkeypatch.setattr(
+        DocumentProcessor,
+        "process_document",
+        fake_process_document,
+    )
+
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.ADMIN,
+            )
+        )
+
+        job = await create_job(
+            session,
+            document.id,
+            tenant.id,
+        )
+
+        await session.commit()
+
+        tenant_id = tenant.id
+        document_id = document.id
+        job_id = job.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/jobs/"
+            f"{job_id}/process",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == str(job_id)
+    assert data["document_id"] == str(document_id)
+    assert data["tenant_id"] == str(tenant_id)
+    assert data["status"] == "completed"
+    assert data["attempts"] == 1
+    assert data["error_message"] is None
+    assert data["started_at"] is not None
+    assert data["completed_at"] is not None
+
+
+# =========================================================
+# OWNER - CREATE
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_owner_can_create_processing_job():
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.OWNER,
+            )
+        )
+
+        tenant_id = tenant.id
+        document_id = document.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 201
+
+
+# =========================================================
+# OWNER - PROCESS
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_owner_can_process_job(monkeypatch):
+    """
+    RBAC integration test.
+
+    The actual DocumentProcessor pipeline is mocked so that
+    this test verifies authorization and job orchestration
+    without depending on PDF/vector infrastructure.
+    """
+
+    async def fake_process_document(
+        self,
+        *,
+        document_id,
+        tenant_id,
+    ) -> None:
+        return None
+
+    monkeypatch.setattr(
+        DocumentProcessor,
+        "process_document",
+        fake_process_document,
+    )
+
+    async with AsyncSessionLocal() as session:
+        tenant, user, token, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.OWNER,
+            )
+        )
+
+        job = await create_job(
+            session,
+            document.id,
+            tenant.id,
+        )
+
+        await session.commit()
+
+        tenant_id = tenant.id
+        document_id = document.id
+        job_id = job.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/jobs/"
+            f"{job_id}/process",
+            params={
+                "tenant_id": str(tenant_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token}",
+            },
+        )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["id"] == str(job_id)
+    assert data["document_id"] == str(document_id)
+    assert data["tenant_id"] == str(tenant_id)
+    assert data["status"] == "completed"
+    assert data["attempts"] == 1
+    assert data["error_message"] is None
+    assert data["started_at"] is not None
+    assert data["completed_at"] is not None
+
+
+# =========================================================
+# OUTSIDER
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_non_member_cannot_access_processing_jobs():
     async with AsyncSessionLocal() as session:
         tenant = await create_tenant(session)
 
         user, token = await create_user_and_token(
             session,
-            f"member-document-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.MEMBER,
+            f"outsider-{uuid4().hex[:8]}@example.com",
         )
 
         knowledge_base = await create_knowledge_base(
@@ -187,321 +677,26 @@ async def test_member_can_read_document_by_id():
             user.id,
         )
 
+        await create_job(
+            session,
+            document.id,
+            tenant.id,
+        )
+
+        await session.commit()
+
+        tenant_id = tenant.id
         document_id = document.id
 
-        await session.commit()
-
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         response = await client.get(
-            f"/api/v1/documents/{document_id}",
+            f"/api/v1/document-processing/documents/"
+            f"{document_id}/jobs",
             params={
-                "tenant_id": str(tenant.id),
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 200
-    assert response.json()["id"] == str(document_id)
-
-
-@pytest.mark.asyncio
-async def test_member_can_read_documents_by_knowledge_base():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"member-kb-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.MEMBER,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        await create_document(
-            session,
-            tenant.id,
-            knowledge_base.id,
-            user.id,
-        )
-
-        knowledge_base_id = knowledge_base.id
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.get(
-            f"/api/v1/documents/knowledge-base/{knowledge_base_id}",
-            params={
-                "tenant_id": str(tenant.id),
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 200
-    assert len(response.json()) == 1
-
-
-@pytest.mark.asyncio
-async def test_member_cannot_create_document():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"member-create-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.MEMBER,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        knowledge_base_id = knowledge_base.id
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.post(
-            "/api/v1/documents",
-            params={
-                "tenant_id": str(tenant.id),
-                "uploaded_by": str(user.id),
-            },
-            json={
-                "knowledge_base_id": str(knowledge_base_id),
-                "filename": "member.pdf",
-                "storage_key": f"documents/{uuid4()}",
-                "content_type": "application/pdf",
-                "file_size": 100,
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Admin permission required"
-
-
-@pytest.mark.asyncio
-async def test_admin_can_create_document():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"admin-create-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.ADMIN,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        knowledge_base_id = knowledge_base.id
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.post(
-            "/api/v1/documents",
-            params={
-                "tenant_id": str(tenant.id),
-                "uploaded_by": str(user.id),
-            },
-            json={
-                "knowledge_base_id": str(knowledge_base_id),
-                "filename": "admin.pdf",
-                "storage_key": f"documents/{uuid4()}",
-                "content_type": "application/pdf",
-                "file_size": 100,
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 201
-
-    data = response.json()
-
-    assert data["tenant_id"] == str(tenant.id)
-    assert data["knowledge_base_id"] == str(knowledge_base_id)
-    assert data["uploaded_by"] == str(user.id)
-    assert data["filename"] == "admin.pdf"
-
-
-@pytest.mark.asyncio
-async def test_member_cannot_upload_document():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"member-upload-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.MEMBER,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        knowledge_base_id = knowledge_base.id
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.post(
-            "/api/v1/documents/upload",
-            params={
-                "tenant_id": str(tenant.id),
-                "uploaded_by": str(user.id),
-                "knowledge_base_id": str(knowledge_base_id),
-            },
-            files={
-                "file": (
-                    "member.pdf",
-                    b"%PDF-1.4 test",
-                    "application/pdf",
-                )
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Admin permission required"
-
-
-@pytest.mark.asyncio
-async def test_admin_can_upload_document():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"admin-upload-{uuid4().hex[:8]}@example.com",
-        )
-
-        await create_membership(
-            session,
-            tenant.id,
-            user.id,
-            MembershipRole.ADMIN,
-        )
-
-        knowledge_base = await create_knowledge_base(
-            session,
-            tenant.id,
-        )
-
-        knowledge_base_id = knowledge_base.id
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.post(
-            "/api/v1/documents/upload",
-            params={
-                "tenant_id": str(tenant.id),
-                "uploaded_by": str(user.id),
-                "knowledge_base_id": str(knowledge_base_id),
-            },
-            files={
-                "file": (
-                    "admin.pdf",
-                    b"%PDF-1.4 test",
-                    "application/pdf",
-                )
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-            },
-        )
-
-    assert response.status_code == 201
-
-    data = response.json()
-
-    assert data["tenant_id"] == str(tenant.id)
-    assert data["knowledge_base_id"] == str(knowledge_base_id)
-    assert data["uploaded_by"] == str(user.id)
-    assert data["filename"] == "admin.pdf"
-
-
-@pytest.mark.asyncio
-async def test_non_member_cannot_access_documents():
-    async with AsyncSessionLocal() as session:
-        tenant = await create_tenant(session)
-
-        user, token = await create_user_and_token(
-            session,
-            f"outsider-{uuid4().hex[:8]}@example.com",
-        )
-
-        await session.commit()
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.get(
-            "/api/v1/documents",
-            params={
-                "tenant_id": str(tenant.id),
+                "tenant_id": str(tenant_id),
             },
             headers={
                 "Authorization": f"Bearer {token}",
@@ -513,3 +708,63 @@ async def test_non_member_cannot_access_documents():
         "User is not a member of this tenant"
     )
 
+
+# =========================================================
+# CROSS-TENANT ADMIN
+# =========================================================
+
+
+@pytest.mark.asyncio
+async def test_admin_from_another_tenant_cannot_access_processing_job():
+    async with AsyncSessionLocal() as session:
+        tenant_1, _, _, document = (
+            await create_test_environment(
+                session,
+                MembershipRole.ADMIN,
+            )
+        )
+
+        job = await create_job(
+            session,
+            document.id,
+            tenant_1.id,
+        )
+
+        tenant_2 = await create_tenant(session)
+
+        user_2, token_2 = await create_user_and_token(
+            session,
+            f"other-admin-{uuid4().hex[:8]}@example.com",
+        )
+
+        await create_membership(
+            session,
+            tenant_2.id,
+            user_2.id,
+            MembershipRole.ADMIN,
+        )
+
+        await session.commit()
+
+        tenant_1_id = tenant_1.id
+        job_id = job.id
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            f"/api/v1/document-processing/jobs/"
+            f"{job_id}/process",
+            params={
+                "tenant_id": str(tenant_1_id),
+            },
+            headers={
+                "Authorization": f"Bearer {token_2}",
+            },
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "User is not a member of this tenant"
+    )

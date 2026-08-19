@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.infrastructure.embeddings.service import EmbeddingService
+from app.infrastructure.embeddings.service import (
+    EmbeddingService,
+    get_embedding_service,
+)
 from app.infrastructure.vector_store.qdrant import QdrantService
 
 
@@ -48,15 +51,24 @@ class RetrieverService:
         embedding_service: EmbeddingService | None = None,
         vector_store: QdrantService | None = None,
     ) -> None:
+        # =========================================================
+        # Shared embedding model
+        # =========================================================
 
         self.embedding_service = (
             embedding_service
-            or EmbeddingService()
+            if embedding_service is not None
+            else get_embedding_service()
         )
+
+        # =========================================================
+        # Vector store
+        # =========================================================
 
         self.vector_store = (
             vector_store
-            or QdrantService()
+            if vector_store is not None
+            else QdrantService()
         )
 
     async def retrieve(
@@ -67,6 +79,12 @@ class RetrieverService:
         knowledge_base_id: UUID,
         retrieval_k: int = 20,
     ) -> list[RetrievedChunk]:
+        """
+        Retrieve candidate chunks for a query.
+
+        Tenant and knowledge-base isolation is enforced
+        by the vector store layer.
+        """
 
         # =========================================================
         # 1. Validate query
@@ -75,9 +93,7 @@ class RetrieverService:
         query = query.strip()
 
         if not query:
-            raise ValueError(
-                "Query cannot be empty"
-            )
+            raise ValueError("Query cannot be empty")
 
         # =========================================================
         # 2. Validate retrieval_k
@@ -100,13 +116,6 @@ class RetrieverService:
 
         # =========================================================
         # 4. Search Qdrant
-        #
-        # Qdrant applies:
-        #
-        #     tenant_id
-        #     knowledge_base_id
-        #
-        # filters to enforce data isolation.
         # =========================================================
 
         results = self.vector_store.search(
@@ -121,18 +130,12 @@ class RetrieverService:
 
         # =========================================================
         # 5. Convert Qdrant results
-        #    into application objects
         # =========================================================
 
         retrieved_chunks: list[RetrievedChunk] = []
 
         for result in results:
-
             payload = result.payload or {}
-
-            # -----------------------------------------------------
-            # Extract payload fields
-            # -----------------------------------------------------
 
             text = payload.get("text")
             document_id = payload.get("document_id")
@@ -172,9 +175,7 @@ class RetrieverService:
                 continue
 
             try:
-                parsed_chunk_index = int(
-                    chunk_index
-                )
+                parsed_chunk_index = int(chunk_index)
             except (ValueError, TypeError):
                 continue
 
@@ -182,7 +183,7 @@ class RetrieverService:
                 continue
 
             # -----------------------------------------------------
-            # Validate score
+            # Validate retrieval score
             # -----------------------------------------------------
 
             if result.score is None:
@@ -210,12 +211,7 @@ class RetrieverService:
             )
 
         # =========================================================
-        # 6. Explicitly sort by retrieval score
-        #
-        # Highest similarity first.
-        #
-        # This keeps RetrieverService independent from the
-        # ordering guarantees of the underlying vector store.
+        # 6. Explicit ordering
         # =========================================================
 
         retrieved_chunks.sort(
@@ -224,3 +220,4 @@ class RetrieverService:
         )
 
         return retrieved_chunks
+    

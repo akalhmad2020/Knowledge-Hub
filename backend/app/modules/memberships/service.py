@@ -1,3 +1,4 @@
+
 from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +26,6 @@ class MembershipService:
         tenant_id: UUID,
         user_id: UUID,
     ) -> Membership | None:
-
         return await self.repository.get_by_tenant_and_user(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -35,16 +35,24 @@ class MembershipService:
         self,
         membership_id: UUID,
     ) -> Membership | None:
-
         return await self.repository.get_by_id(
             membership_id=membership_id,
+        )
+
+    async def get_membership_by_id_and_tenant(
+        self,
+        membership_id: UUID,
+        tenant_id: UUID,
+    ) -> Membership | None:
+        return await self.repository.get_by_id_and_tenant(
+            membership_id=membership_id,
+            tenant_id=tenant_id,
         )
 
     async def get_memberships_by_tenant(
         self,
         tenant_id: UUID,
     ) -> list[Membership]:
-
         return await self.repository.get_by_tenant(
             tenant_id=tenant_id,
         )
@@ -53,7 +61,6 @@ class MembershipService:
         self,
         user_id: UUID,
     ) -> list[Membership]:
-
         return await self.repository.get_by_user(
             user_id=user_id,
         )
@@ -63,8 +70,9 @@ class MembershipService:
         tenant_id: UUID,
         user_id: UUID,
         role: MembershipRole = MembershipRole.MEMBER,
+        *,
+        commit: bool = True,
     ) -> Membership:
-
         tenant = await self.session.get(
             Tenant,
             tenant_id,
@@ -108,17 +116,20 @@ class MembershipService:
 
         try:
             membership = await self.repository.create(
-                membership
+                membership,
             )
 
-            await self.session.commit()
+            if commit:
+                await self.session.commit()
 
             return membership
 
         except IntegrityError as exc:
             await self.session.rollback()
 
-            if "uq_memberships_active_tenant_user" in str(exc.orig):
+            if "uq_memberships_active_tenant_user" in str(
+                exc.orig
+            ):
                 raise ValueError(
                     "User is already a member of this tenant"
                 ) from exc
@@ -130,7 +141,6 @@ class MembershipService:
         membership_id: UUID,
         role: MembershipRole,
     ) -> Membership | None:
-
         membership = await self.repository.get_by_id(
             membership_id=membership_id,
         )
@@ -150,7 +160,6 @@ class MembershipService:
         self,
         membership_id: UUID,
     ) -> Membership | None:
-
         membership = await self.repository.get_by_id(
             membership_id=membership_id,
         )
@@ -158,10 +167,9 @@ class MembershipService:
         if membership is None:
             return None
 
-        await self.repository.delete(
-            membership
-        )
+        await self.repository.delete(membership)
 
         await self.session.commit()
 
         return membership
+

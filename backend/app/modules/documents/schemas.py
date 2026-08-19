@@ -13,7 +13,7 @@ class DocumentCreate(BaseModel):
 
 class DocumentResponse(BaseModel):
     model_config = ConfigDict(
-        from_attributes=True
+        from_attributes=True,
     )
 
     id: UUID
@@ -25,4 +25,4 @@ class DocumentResponse(BaseModel):
     content_type: str
     file_size: int
     status: str
-    error_message: str | None
+    error_message: str | None = None

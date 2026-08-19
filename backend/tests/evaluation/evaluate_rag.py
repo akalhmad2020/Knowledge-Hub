@@ -4,12 +4,10 @@ from uuid import UUID
 
 from app.modules.rag.service import RAGService
 from app.modules.retrieval.service import RetrieverService
-
 from tests.evaluation.dataset import load_dataset
 from tests.evaluation.metrics import (
     calculate_retrieval_metrics,
 )
-
 
 TENANT_ID = UUID(
     "a750a086-4e2f-4176-8485-c56281c9a6e0"

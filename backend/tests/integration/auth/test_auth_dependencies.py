@@ -1,10 +1,8 @@
 from uuid import uuid4
 
-import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.core.config import get_settings
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.main import app
 from app.modules.auth.jwt import create_access_token

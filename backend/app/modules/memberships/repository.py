@@ -25,6 +25,22 @@ class MembershipRepository:
 
         return result.scalar_one_or_none()
 
+    async def get_by_id_and_tenant(
+        self,
+        membership_id: UUID,
+        tenant_id: UUID,
+    ) -> Membership | None:
+
+        result = await self.session.execute(
+            select(Membership).where(
+                Membership.id == membership_id,
+                Membership.tenant_id == tenant_id,
+                Membership.deleted_at.is_(None),
+            )
+        )
+
+        return result.scalar_one_or_none()
+
     async def get_by_tenant_and_user(
         self,
         tenant_id: UUID,

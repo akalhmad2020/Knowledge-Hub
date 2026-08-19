@@ -22,7 +22,8 @@ class KnowledgeBaseResponse(BaseModel):
     tenant_id: UUID
     name: str
     description: str | None
-    
+
+
 class KnowledgeBaseUpdate(BaseModel):
     name: str | None = Field(
         default=None,

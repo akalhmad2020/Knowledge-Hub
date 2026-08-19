@@ -12,7 +12,6 @@ from app.core.config import get_settings
 # in Base.metadata before the ORM is used.
 from app.infrastructure.database import models  # noqa: F401
 
-
 settings = get_settings()
 
 

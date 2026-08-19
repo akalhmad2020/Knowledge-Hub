@@ -5,7 +5,6 @@ from app.infrastructure.chunking.chunker import TextChunker
 from app.infrastructure.embeddings.service import EmbeddingService
 from app.infrastructure.pdf.extractor import PDFExtractor
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 FILE_PATH = (
@@ -147,7 +146,7 @@ async def test_pdf_chunk_embedding_pipeline() -> None:
     print("=" * 80)
 
     for index, (chunk, embedding) in enumerate(
-        zip(chunks, embeddings)
+        zip(chunks, embeddings, strict=True)
     ):
         assert chunk.chunk_index == index
         assert len(embedding) == 384

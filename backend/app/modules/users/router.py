@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,7 +9,6 @@ from app.modules.users.schemas import (
     UserResponse,
 )
 from app.modules.users.service import UserService
-
 
 router = APIRouter(
     prefix="/users",
@@ -67,4 +65,3 @@ async def get_user(
         )
 
     return UserResponse.model_validate(user)
-

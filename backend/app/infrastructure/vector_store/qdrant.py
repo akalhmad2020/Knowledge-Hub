@@ -17,17 +17,19 @@ class QdrantService:
     """
     Service responsible for interacting with Qdrant.
 
-    Qdrant stores vector representations of document chunks.
+    PostgreSQL is the canonical source for:
 
-    PostgreSQL remains the canonical source for:
         - document chunks
         - chunk text
         - document metadata
 
     Qdrant stores:
-        - embedding vector
+
+        - embeddings
         - retrieval payload
-        - identifiers required to locate the chunk
+        - identifiers required for retrieval
+
+    All vector operations are tenant-aware.
     """
 
     COLLECTION_NAME = "knowledgehub_chunks"
@@ -43,12 +45,9 @@ class QdrantService:
         host: str | None = None,
         port: int | None = None,
     ) -> None:
-        resolved_host = (
-            host
-            or os.getenv(
-                "QDRANT_HOST",
-                self.DEFAULT_HOST,
-            )
+        resolved_host = host or os.getenv(
+            "QDRANT_HOST",
+            self.DEFAULT_HOST,
         )
 
         resolved_port = (
@@ -79,8 +78,7 @@ class QdrantService:
         collections = self.client.get_collections()
 
         exists = any(
-            collection.name == self.COLLECTION_NAME
-            for collection in collections.collections
+            collection.name == self.COLLECTION_NAME for collection in collections.collections
         )
 
         if exists:
@@ -104,9 +102,7 @@ class QdrantService:
     ) -> None:
         if len(embedding) != self.VECTOR_SIZE:
             raise ValueError(
-                f"Expected embedding dimension "
-                f"{self.VECTOR_SIZE}, "
-                f"got {len(embedding)}"
+                f"Expected embedding dimension {self.VECTOR_SIZE}, got {len(embedding)}"
             )
 
     # =========================================================
@@ -127,21 +123,16 @@ class QdrantService:
         """
         Store one document chunk embedding.
 
-        IMPORTANT:
-            point_id must be the same UUID as DocumentChunk.id.
+        The Qdrant point ID is identical to DocumentChunk.id.
         """
 
         self._validate_embedding(embedding)
 
         if chunk_index < 0:
-            raise ValueError(
-                "chunk_index cannot be negative"
-            )
+            raise ValueError("chunk_index cannot be negative")
 
         if not text or not text.strip():
-            raise ValueError(
-                "Chunk text cannot be empty"
-            )
+            raise ValueError("Chunk text cannot be empty")
 
         self.ensure_collection()
 
@@ -150,9 +141,7 @@ class QdrantService:
             vector=embedding,
             payload={
                 "tenant_id": str(tenant_id),
-                "knowledge_base_id": str(
-                    knowledge_base_id
-                ),
+                "knowledge_base_id": str(knowledge_base_id),
                 "document_id": str(document_id),
                 "chunk_id": str(point_id),
                 "chunk_index": chunk_index,
@@ -186,9 +175,7 @@ class QdrantService:
             vector = point.vector
 
             if not isinstance(vector, list):
-                raise ValueError(
-                    "Point vector must be a list"
-                )
+                raise ValueError("Point vector must be a list")
 
             self._validate_embedding(vector)
 
@@ -213,9 +200,9 @@ class QdrantService:
         texts: list[str],
     ) -> list[PointStruct]:
         """
-        Build Qdrant PointStruct objects without sending them.
+        Build Qdrant points without sending them.
 
-        The lists must correspond one-to-one.
+        All input lists must have the same length.
         """
 
         lengths = {
@@ -226,14 +213,16 @@ class QdrantService:
         }
 
         if len(lengths) != 1:
-            raise ValueError(
-                "Embeddings and chunk metadata "
-                "must have the same length"
-            )
+            raise ValueError("Embeddings and chunk metadata must have the same length")
 
         points: list[PointStruct] = []
 
-        for embedding, chunk_id, chunk_index, text in zip(
+        for (
+            embedding,
+            chunk_id,
+            chunk_index,
+            text,
+        ) in zip(
             embeddings,
             chunk_ids,
             chunk_indexes,
@@ -243,14 +232,10 @@ class QdrantService:
             self._validate_embedding(embedding)
 
             if chunk_index < 0:
-                raise ValueError(
-                    "chunk_index cannot be negative"
-                )
+                raise ValueError("chunk_index cannot be negative")
 
             if not text or not text.strip():
-                raise ValueError(
-                    "Chunk text cannot be empty"
-                )
+                raise ValueError("Chunk text cannot be empty")
 
             points.append(
                 PointStruct(
@@ -258,9 +243,7 @@ class QdrantService:
                     vector=embedding,
                     payload={
                         "tenant_id": str(tenant_id),
-                        "knowledge_base_id": str(
-                            knowledge_base_id
-                        ),
+                        "knowledge_base_id": str(knowledge_base_id),
                         "document_id": str(document_id),
                         "chunk_id": str(chunk_id),
                         "chunk_index": chunk_index,
@@ -292,9 +275,7 @@ class QdrantService:
         self._validate_embedding(query_vector)
 
         if limit <= 0:
-            raise ValueError(
-                "Limit must be greater than zero"
-            )
+            raise ValueError("Limit must be greater than zero")
 
         self.ensure_collection()
 
@@ -302,17 +283,11 @@ class QdrantService:
             must=[
                 FieldCondition(
                     key="tenant_id",
-                    match=MatchValue(
-                        value=str(tenant_id)
-                    ),
+                    match=MatchValue(value=str(tenant_id)),
                 ),
                 FieldCondition(
                     key="knowledge_base_id",
-                    match=MatchValue(
-                        value=str(
-                            knowledge_base_id
-                        )
-                    ),
+                    match=MatchValue(value=str(knowledge_base_id)),
                 ),
             ]
         )
@@ -340,6 +315,9 @@ class QdrantService:
     ) -> None:
         """
         Delete all vectors belonging to one document.
+
+        Tenant and knowledge-base filters are intentionally
+        included to prevent cross-tenant deletion.
         """
 
         self.ensure_collection()
@@ -348,23 +326,15 @@ class QdrantService:
             must=[
                 FieldCondition(
                     key="tenant_id",
-                    match=MatchValue(
-                        value=str(tenant_id)
-                    ),
+                    match=MatchValue(value=str(tenant_id)),
                 ),
                 FieldCondition(
                     key="knowledge_base_id",
-                    match=MatchValue(
-                        value=str(
-                            knowledge_base_id
-                        )
-                    ),
+                    match=MatchValue(value=str(knowledge_base_id)),
                 ),
                 FieldCondition(
                     key="document_id",
-                    match=MatchValue(
-                        value=str(document_id)
-                    ),
+                    match=MatchValue(value=str(document_id)),
                 ),
             ]
         )
@@ -413,23 +383,15 @@ class QdrantService:
             must=[
                 FieldCondition(
                     key="tenant_id",
-                    match=MatchValue(
-                        value=str(tenant_id)
-                    ),
+                    match=MatchValue(value=str(tenant_id)),
                 ),
                 FieldCondition(
                     key="knowledge_base_id",
-                    match=MatchValue(
-                        value=str(
-                            knowledge_base_id
-                        )
-                    ),
+                    match=MatchValue(value=str(knowledge_base_id)),
                 ),
                 FieldCondition(
                     key="document_id",
-                    match=MatchValue(
-                        value=str(document_id)
-                    ),
+                    match=MatchValue(value=str(document_id)),
                 ),
             ]
         )

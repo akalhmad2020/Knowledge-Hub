@@ -1,4 +1,3 @@
- 
 from pathlib import Path
 from uuid import UUID
 
@@ -53,9 +52,7 @@ class DocumentIngestionService:
         self.embedding_service = embedding_service
         self.qdrant_service = qdrant_service
 
-        self.chunk_repository = DocumentChunkRepository(
-            session
-        )
+        self.chunk_repository = DocumentChunkRepository(session)
 
     async def ingest_document(
         self,
@@ -80,14 +77,10 @@ class DocumentIngestionService:
         # 1. Extract text
         # =========================================================
 
-        text = await self.extractor.extract_text(
-            file_path
-        )
+        text = await self.extractor.extract_text(file_path)
 
         if not text.strip():
-            raise ValueError(
-                "Document contains no extractable text"
-            )
+            raise ValueError("Document contains no extractable text")
 
         # =========================================================
         # 2. Chunk
@@ -96,25 +89,16 @@ class DocumentIngestionService:
         chunks = self.chunker.chunk_text(text)
 
         if not chunks:
-            raise ValueError(
-                "Document produced no chunks"
-            )
+            raise ValueError("Document produced no chunks")
 
         # =========================================================
         # 3. Generate embeddings
         # =========================================================
 
-        embeddings = (
-            self.embedding_service.create_embeddings(
-                [chunk.text for chunk in chunks]
-            )
-        )
+        embeddings = self.embedding_service.create_embeddings([chunk.text for chunk in chunks])
 
         if len(embeddings) != len(chunks):
-            raise ValueError(
-                "Number of embeddings does not match "
-                "number of chunks"
-            )
+            raise ValueError("Number of embeddings does not match number of chunks")
 
         # =========================================================
         # 4. Remove previous Qdrant vectors
@@ -165,9 +149,7 @@ class DocumentIngestionService:
         # Those IDs will also be used as Qdrant point IDs.
         # =========================================================
 
-        await self.chunk_repository.create_many(
-            document_chunks
-        )
+        await self.chunk_repository.create_many(document_chunks)
 
         # =========================================================
         # 8. Build Qdrant points
@@ -177,34 +159,21 @@ class DocumentIngestionService:
         # Qdrant point ID
         # =========================================================
 
-        points: list[PointStruct] = (
-            self.qdrant_service.build_embedding_points(
-                embeddings=embeddings,
-                chunk_ids=[
-                    chunk.id
-                    for chunk in document_chunks
-                ],
-                tenant_id=tenant_id,
-                knowledge_base_id=knowledge_base_id,
-                document_id=document_id,
-                chunk_indexes=[
-                    chunk.chunk_index
-                    for chunk in document_chunks
-                ],
-                texts=[
-                    chunk.text
-                    for chunk in document_chunks
-                ],
-            )
+        points: list[PointStruct] = self.qdrant_service.build_embedding_points(
+            embeddings=embeddings,
+            chunk_ids=[chunk.id for chunk in document_chunks],
+            tenant_id=tenant_id,
+            knowledge_base_id=knowledge_base_id,
+            document_id=document_id,
+            chunk_indexes=[chunk.chunk_index for chunk in document_chunks],
+            texts=[chunk.text for chunk in document_chunks],
         )
 
         # =========================================================
         # 9. Store all vectors in Qdrant
         # =========================================================
 
-        self.qdrant_service.upsert_embeddings(
-            points
-        )
+        self.qdrant_service.upsert_embeddings(points)
 
         # =========================================================
         # 10. Commit PostgreSQL
@@ -213,4 +182,3 @@ class DocumentIngestionService:
         await self.session.commit()
 
         return len(document_chunks)
-

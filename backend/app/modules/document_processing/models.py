@@ -1,7 +1,14 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -10,6 +17,15 @@ from app.modules.document_processing.enums import DocumentProcessingStatus
 
 class DocumentProcessingJob(Base):
     __tablename__ = "document_processing_jobs"
+
+    __table_args__ = (
+        Index(
+            "uq_document_processing_jobs_active_document",
+            "document_id",
+            unique=True,
+            postgresql_where=("status IN ('pending', 'processing')"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         primary_key=True,

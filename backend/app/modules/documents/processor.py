@@ -27,13 +27,30 @@ class DocumentProcessor:
         ↓
         Chunking
         ↓
-        PostgreSQL DocumentChunk
-        ↓
         Embeddings
+        ↓
+        PostgreSQL DocumentChunk
         ↓
         Qdrant
         ↓
         Document READY
+
+    Processing state:
+
+        UPLOADED
+            ↓
+        PROCESSING
+            ↓
+        READY
+
+    On failure:
+
+        PROCESSING
+            ↓
+        FAILED
+
+    PostgreSQL remains the canonical source for document chunks.
+    Qdrant contains the searchable vector representation.
     """
 
     def __init__(
@@ -45,44 +62,25 @@ class DocumentProcessor:
         embedding_service: EmbeddingService | None = None,
         vector_store: QdrantService | None = None,
         storage: LocalStorage | None = None,
-    ):
+    ) -> None:
         self.session = session
 
-        self.document_repository = DocumentRepository(
-            session
+        self.document_repository = DocumentRepository(session)
+
+        self.chunk_repository = DocumentChunkRepository(session)
+
+        self.pdf_extractor = pdf_extractor or PDFExtractor()
+
+        self.chunker = chunker or TextChunker(
+            chunk_size=1000,
+            chunk_overlap=200,
         )
 
-        self.chunk_repository = DocumentChunkRepository(
-            session
-        )
+        self.embedding_service = embedding_service or EmbeddingService()
 
-        self.pdf_extractor = (
-            pdf_extractor
-            or PDFExtractor()
-        )
+        self.vector_store = vector_store or QdrantService()
 
-        self.chunker = (
-            chunker
-            or TextChunker(
-                chunk_size=1000,
-                chunk_overlap=200,
-            )
-        )
-
-        self.embedding_service = (
-            embedding_service
-            or EmbeddingService()
-        )
-
-        self.vector_store = (
-            vector_store
-            or QdrantService()
-        )
-
-        self.storage = (
-            storage
-            or LocalStorage()
-        )
+        self.storage = storage or LocalStorage()
 
     async def process_document(
         self,
@@ -90,6 +88,28 @@ class DocumentProcessor:
         document_id: UUID,
         tenant_id: UUID,
     ) -> None:
+        """
+        Process one document completely.
+
+        On success:
+            Document -> READY
+
+        On failure:
+            Document -> FAILED
+            Exception is re-raised.
+
+        Important transaction behavior:
+
+        1. PROCESSING is committed first.
+        2. Chunks are not committed until the entire processing
+           pipeline succeeds.
+        3. If processing fails, the chunk transaction is rolled back.
+        4. FAILED status is then persisted in a new transaction.
+        """
+
+        # =====================================================
+        # 1. Get document
+        # =====================================================
 
         document = await self.document_repository.get_by_id(
             document_id=document_id,
@@ -97,58 +117,67 @@ class DocumentProcessor:
         )
 
         if document is None:
-            raise ValueError(
-                "Document not found"
-            )
+            raise ValueError("Document not found")
 
         try:
             # =================================================
-            # 1. Mark PROCESSING
+            # 2. Mark PROCESSING
             # =================================================
 
-            await self.document_repository.update_status(
-                document_id=document_id,
+            updated_document = await self.document_repository.update_status(
+                document_id=document.id,
                 tenant_id=tenant_id,
                 status=DocumentStatus.PROCESSING,
                 error_message=None,
             )
 
+            if updated_document is None:
+                raise ValueError("Document not found")
+
             await self.session.commit()
 
             # =================================================
-            # 2. Resolve file
+            # 3. Resolve file
             # =================================================
 
-            file_path = await self.storage.get_path(
-                document.storage_key
-            )
+            file_path = await self.storage.get_path(document.storage_key)
 
             # =================================================
-            # 3. Extract text
+            # 4. Extract text
             # =================================================
 
-            text = await self.pdf_extractor.extract_text(
-                str(file_path)
-            )
+            text = await self.pdf_extractor.extract_text(str(file_path))
 
             if not text.strip():
-                raise ValueError(
-                    "No text could be extracted from document"
-                )
+                raise ValueError("No text could be extracted from document")
 
             # =================================================
-            # 4. Chunk
+            # 5. Chunk
             # =================================================
 
             chunks = self.chunker.chunk_text(text)
 
             if not chunks:
-                raise ValueError(
-                    "Document produced no text chunks"
-                )
+                raise ValueError("Document produced no text chunks")
 
             # =================================================
-            # 5. Remove old PostgreSQL chunks
+            # 6. Generate embeddings
+            # =================================================
+
+            chunk_texts = [chunk.text for chunk in chunks]
+
+            embeddings = await asyncio.to_thread(
+                self.embedding_service.create_embeddings,
+                chunk_texts,
+            )
+
+            if len(embeddings) != len(chunks):
+                raise RuntimeError("Number of embeddings does not match number of text chunks")
+
+            # =================================================
+            # 7. Remove old PostgreSQL chunks
+            #
+            # Safe re-processing.
             # =================================================
 
             await self.chunk_repository.delete_by_document(
@@ -157,9 +186,9 @@ class DocumentProcessor:
             )
 
             # =================================================
-            # 6. Remove old Qdrant vectors
+            # 8. Remove old Qdrant vectors
             #
-            # Important for re-processing.
+            # This prevents stale vectors during re-processing.
             # =================================================
 
             await asyncio.to_thread(
@@ -170,7 +199,7 @@ class DocumentProcessor:
             )
 
             # =================================================
-            # 7. Create PostgreSQL chunks
+            # 9. Create PostgreSQL chunks
             # =================================================
 
             database_chunks: list[DocumentChunk] = []
@@ -181,77 +210,30 @@ class DocumentProcessor:
                         id=uuid4(),
                         document_id=document.id,
                         tenant_id=tenant_id,
-                        knowledge_base_id=(
-                            document.knowledge_base_id
-                        ),
+                        knowledge_base_id=(document.knowledge_base_id),
                         chunk_index=chunk.chunk_index,
                         text=chunk.text,
                     )
                 )
 
-            await self.chunk_repository.create_many(
-                database_chunks
-            )
-
-            await self.session.commit()
+            await self.chunk_repository.create_many(database_chunks)
 
             # =================================================
-            # 8. Generate embeddings
+            # 10. Build Qdrant points
             # =================================================
 
-            chunk_texts = [
-                chunk.text
-                for chunk in database_chunks
-            ]
-
-            embeddings = await asyncio.to_thread(
-                self.embedding_service.create_embeddings,
-                chunk_texts,
-            )
-
-            if len(embeddings) != len(
-                database_chunks
-            ):
-                raise RuntimeError(
-                    "Number of embeddings does not match "
-                    "number of database chunks"
-                )
-
-            # =================================================
-            # 9. Build Qdrant points
-            #
-            # IMPORTANT:
-            #
-            # database_chunks[index].id
-            #             =
-            # Qdrant point ID
-            # =================================================
-
-            points: list[PointStruct] = (
-                self.vector_store.build_embedding_points(
-                    embeddings=embeddings,
-                    chunk_ids=[
-                        chunk.id
-                        for chunk in database_chunks
-                    ],
-                    tenant_id=tenant_id,
-                    knowledge_base_id=(
-                        document.knowledge_base_id
-                    ),
-                    document_id=document.id,
-                    chunk_indexes=[
-                        chunk.chunk_index
-                        for chunk in database_chunks
-                    ],
-                    texts=[
-                        chunk.text
-                        for chunk in database_chunks
-                    ],
-                )
+            points: list[PointStruct] = self.vector_store.build_embedding_points(
+                embeddings=embeddings,
+                chunk_ids=[chunk.id for chunk in database_chunks],
+                tenant_id=tenant_id,
+                knowledge_base_id=(document.knowledge_base_id),
+                document_id=document.id,
+                chunk_indexes=[chunk.chunk_index for chunk in database_chunks],
+                texts=[chunk.text for chunk in database_chunks],
             )
 
             # =================================================
-            # 10. Store vectors
+            # 11. Store vectors in Qdrant
             # =================================================
 
             await asyncio.to_thread(
@@ -260,42 +242,73 @@ class DocumentProcessor:
             )
 
             # =================================================
-            # 11. Mark READY
+            # 12. Mark READY
             # =================================================
 
-            await self.document_repository.update_status(
+            updated_document = await self.document_repository.update_status(
                 document_id=document.id,
                 tenant_id=tenant_id,
                 status=DocumentStatus.READY,
                 error_message=None,
             )
 
+            if updated_document is None:
+                raise RuntimeError("Document disappeared while processing")
+
+            # =================================================
+            # 13. Commit chunks + READY together
+            # =================================================
+
             await self.session.commit()
 
         except Exception as exc:
+            # =================================================
+            # Failure handling
+            # =================================================
+
             await self.session.rollback()
 
-            # Best effort cleanup of vectors created during
-            # processing.
+            # -------------------------------------------------
+            # Best-effort Qdrant cleanup
+            #
+            # Important because Qdrant is outside the DB
+            # transaction.
+            # -------------------------------------------------
+
             try:
                 await asyncio.to_thread(
                     self.vector_store.delete_by_document,
                     document_id=document.id,
                     tenant_id=tenant_id,
-                    knowledge_base_id=(
-                        document.knowledge_base_id
-                    ),
+                    knowledge_base_id=(document.knowledge_base_id),
                 )
             except Exception:
                 pass
 
-            await self.document_repository.update_status(
-                document_id=document.id,
-                tenant_id=tenant_id,
-                status=DocumentStatus.FAILED,
-                error_message=str(exc),
-            )
+            # -------------------------------------------------
+            # Mark document FAILED
+            #
+            # This happens in a fresh transaction after rollback.
+            # -------------------------------------------------
 
-            await self.session.commit()
+            try:
+                failed_document = await self.document_repository.update_status(
+                    document_id=document.id,
+                    tenant_id=tenant_id,
+                    status=DocumentStatus.FAILED,
+                    error_message=str(exc),
+                )
+
+                if failed_document is not None:
+                    await self.session.commit()
+                else:
+                    await self.session.rollback()
+
+            except Exception:
+                await self.session.rollback()
+
+            # -------------------------------------------------
+            # Do not swallow the original exception.
+            # -------------------------------------------------
 
             raise

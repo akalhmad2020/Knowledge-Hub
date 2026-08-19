@@ -1,23 +1,20 @@
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database.base import Base
-from app.modules.tenants.models import Tenant
+
+if TYPE_CHECKING:
+    from app.modules.chat.models import Conversation
+    from app.modules.tenants.models import Tenant
 
 
 class KnowledgeBase(Base):
     __tablename__ = "knowledge_bases"
-
-    __table_args__ = (
-        UniqueConstraint(
-            "tenant_id",
-            "name",
-            name="uq_knowledge_bases_tenant_name",
-        ),
-    )
+    
 
     id: Mapped[UUID] = mapped_column(
         primary_key=True,
@@ -25,7 +22,10 @@ class KnowledgeBase(Base):
     )
 
     tenant_id: Mapped[UUID] = mapped_column(
-        ForeignKey("tenants.id", ondelete="CASCADE"),
+        ForeignKey(
+            "tenants.id",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )
@@ -64,3 +64,10 @@ class KnowledgeBase(Base):
         "Tenant",
         back_populates="knowledge_bases",
     )
+
+    conversations: Mapped[list["Conversation"]] = relationship(
+        "Conversation",
+        back_populates="knowledge_base",
+        cascade="all, delete-orphan",
+    )
+    

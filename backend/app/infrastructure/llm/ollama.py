@@ -30,16 +30,11 @@ class LLMService:
         model = model.strip()
 
         if not model:
-            raise ValueError(
-                "LLM model cannot be empty"
-            )
+            raise ValueError("LLM model cannot be empty")
 
         self.model = model
 
-        self.client = (
-            client
-            or AsyncClient(host=host)
-        )
+        self.client = client or AsyncClient(host=host)
 
     async def generate(
         self,
@@ -55,14 +50,10 @@ class LLMService:
         """
 
         if not system.strip():
-            raise ValueError(
-                "System prompt cannot be empty"
-            )
+            raise ValueError("System prompt cannot be empty")
 
         if not user.strip():
-            raise ValueError(
-                "User prompt cannot be empty"
-            )
+            raise ValueError("User prompt cannot be empty")
 
         response = await self.client.chat(
             model=self.model,
@@ -81,15 +72,11 @@ class LLMService:
         try:
             content = response["message"]["content"]
         except (KeyError, TypeError) as exc:
-            raise RuntimeError(
-                "LLM returned an invalid response"
-            ) from exc
+            raise RuntimeError("LLM returned an invalid response") from exc
 
         answer = str(content).strip()
 
         if not answer:
-            raise RuntimeError(
-                "LLM returned an empty response"
-            )
+            raise RuntimeError("LLM returned an empty response")
 
         return answer

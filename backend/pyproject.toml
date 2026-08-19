@@ -21,6 +21,7 @@ dependencies = [
     "psycopg[binary]",
     "alembic",
 
+    "reportlab==5.0.0",
     "pwdlib[argon2]",
     "PyJWT[crypto]",
 
@@ -40,6 +41,7 @@ dependencies = [
     "ollama==0.6.2",
     "rank-bm25==0.2.2",
 ]
+
 
 [project.optional-dependencies]
 dev = [
@@ -96,8 +98,14 @@ indent-style = "space"
 
 
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["app*"]
+where = [
+    ".",
+]
+
+include = [
+    "app*",
+]
+
 exclude = [
     "tests*",
     "migrations*",

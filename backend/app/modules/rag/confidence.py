@@ -8,10 +8,9 @@ from app.modules.retrieval.relevance import (
 
 class ConfidenceLevel(StrEnum):
     """
-    Confidence level of the retrieved evidence.
+    Application-level classification of evidence quality.
 
     This is NOT a probability.
-    It is an application-level classification.
     """
 
     HIGH = "high"
@@ -27,16 +26,20 @@ class ConfidenceResult:
     """
 
     level: ConfidenceLevel
+
     score: float
+
     best_score: float
+
     score_gap: float
+
     chunk_count: int
 
     @property
     def can_answer(self) -> bool:
         """
         Determines whether enough evidence exists
-        to send the context to the LLM.
+        to send context to the LLM.
         """
 
         return self.level in {
@@ -49,18 +52,13 @@ class ConfidenceEvaluator:
     """
     Evaluates the quality of retrieved evidence.
 
-    Important:
+    This class does NOT evaluate the generated LLM answer.
 
-    This class does NOT evaluate the quality of the
-    generated LLM answer.
+    It evaluates retrieval/reranking evidence using:
 
-    It only evaluates the retrieval/reranking evidence.
-
-    Signals:
-
-        1. Number of accepted chunks
-        2. Best reranker score
-        3. Gap between first and second result
+        1. Best reranker score
+        2. Score gap
+        3. Number of accepted chunks
     """
 
     def __init__(
@@ -70,10 +68,15 @@ class ConfidenceEvaluator:
         medium_score: float = 1.5,
         high_gap: float = 1.5,
         medium_gap: float = 0.5,
-    ):
+    ) -> None:
+        if medium_score > high_score:
+            raise ValueError("medium_score cannot be greater than high_score")
+
+        if medium_gap > high_gap:
+            raise ValueError("medium_gap cannot be greater than high_gap")
+
         self.high_score = high_score
         self.medium_score = medium_score
-
         self.high_gap = high_gap
         self.medium_gap = medium_gap
 
@@ -81,6 +84,10 @@ class ConfidenceEvaluator:
         self,
         decision: RelevanceDecision,
     ) -> ConfidenceResult:
+        """
+        Evaluate the evidence represented by a
+        RelevanceDecision.
+        """
 
         chunks = decision.accepted
 
@@ -95,53 +102,42 @@ class ConfidenceEvaluator:
 
         best_score = decision.best_score
         score_gap = decision.score_gap
+        chunk_count = len(chunks)
 
-        # --------------------------------------------------
-        # Strong evidence
-        # --------------------------------------------------
+        # =========================================================
+        # HIGH confidence
+        # =========================================================
 
-        if (
-            best_score >= self.high_score
-            and (
-                score_gap >= self.high_gap
-                or len(chunks) >= 2
-            )
-        ):
+        if best_score >= self.high_score and (score_gap >= self.high_gap or chunk_count >= 2):
             return ConfidenceResult(
                 level=ConfidenceLevel.HIGH,
                 score=1.0,
                 best_score=best_score,
                 score_gap=score_gap,
-                chunk_count=len(chunks),
+                chunk_count=chunk_count,
             )
 
-        # --------------------------------------------------
-        # Moderate evidence
-        # --------------------------------------------------
+        # =========================================================
+        # MEDIUM confidence
+        # =========================================================
 
-        if (
-            best_score >= self.medium_score
-            and (
-                score_gap >= self.medium_gap
-                or len(chunks) >= 2
-            )
-        ):
+        if best_score >= self.medium_score and (score_gap >= self.medium_gap or chunk_count >= 2):
             return ConfidenceResult(
                 level=ConfidenceLevel.MEDIUM,
                 score=0.7,
                 best_score=best_score,
                 score_gap=score_gap,
-                chunk_count=len(chunks),
+                chunk_count=chunk_count,
             )
 
-        # --------------------------------------------------
-        # Weak evidence
-        # --------------------------------------------------
+        # =========================================================
+        # LOW confidence
+        # =========================================================
 
         return ConfidenceResult(
             level=ConfidenceLevel.LOW,
             score=0.3,
             best_score=best_score,
             score_gap=score_gap,
-            chunk_count=len(chunks),
+            chunk_count=chunk_count,
         )

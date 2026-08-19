@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
@@ -71,10 +70,7 @@ async def get_documents(
         tenant_id=tenant_id,
     )
 
-    return [
-        DocumentResponse.model_validate(document)
-        for document in documents
-    ]
+    return [DocumentResponse.model_validate(document) for document in documents]
 
 
 @router.get(
@@ -101,10 +97,7 @@ async def get_documents_by_knowledge_base(
             detail=str(exc),
         ) from exc
 
-    return [
-        DocumentResponse.model_validate(document)
-        for document in documents
-    ]
+    return [DocumentResponse.model_validate(document) for document in documents]
 
 
 @router.post(
@@ -209,4 +202,3 @@ async def upload_document(
         ) from exc
 
     return DocumentResponse.model_validate(document)
- 

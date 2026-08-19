@@ -3,10 +3,9 @@ from uuid import UUID
 import pytest
 
 from app.infrastructure.reranker.service import RerankerService
-from app.modules.retrieval.context import ContextBuilder
+from app.modules.rag.context import ContextManager
 from app.modules.retrieval.relevance import RelevancePolicy
 from app.modules.retrieval.service import RetrieverService
-
 
 TENANT_ID = UUID(
     "a750a086-4e2f-4176-8485-c56281c9a6e0"
@@ -95,14 +94,9 @@ async def test_complete_retrieval_pipeline() -> None:
     # 4. Context building
     # =========================================================
 
-    context_builder = ContextBuilder(
-        max_chunks=5,
-        max_characters=12000,
-    )
+    context_manager = ContextManager( max_chunks=5, max_characters=12000,  )
 
-    context_result = context_builder.build(
-        relevance.accepted
-    )
+    context_result = context_manager.build( relevance.accepted )
 
     # =========================================================
     # 5. Final assertions

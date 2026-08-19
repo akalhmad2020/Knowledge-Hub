@@ -1,6 +1,6 @@
+from app.modules.auth.security import verify_password
 from app.modules.users.models import User
 from app.modules.users.service import UserService
-from app.modules.auth.security import verify_password
 
 
 class AuthService:
@@ -21,9 +21,7 @@ class AuthService:
         )
 
         if existing_user is not None:
-            raise ValueError(
-                "User with this email already exists"
-            )
+            raise ValueError("User with this email already exists")
 
         return await self.user_service.create_user(
             email=email,

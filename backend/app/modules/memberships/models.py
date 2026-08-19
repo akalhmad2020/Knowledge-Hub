@@ -19,13 +19,13 @@ class Membership(Base):
     __tablename__ = "memberships"
 
     __table_args__ = (
-    Index(
-        "uq_memberships_active_tenant_user",
-        "tenant_id",
-        "user_id",
-        unique=True,
-        postgresql_where=text("deleted_at IS NULL"),
-      ),
+        Index(
+            "uq_memberships_active_tenant_user",
+            "tenant_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -55,10 +55,7 @@ class Membership(Base):
         SQLEnum(
             MembershipRole,
             name="membershiprole",
-            values_callable=lambda enum_class: [
-                member.value
-                for member in enum_class
-            ],
+            values_callable=lambda enum_class: [member.value for member in enum_class],
         ),
         nullable=False,
         default=MembershipRole.MEMBER,

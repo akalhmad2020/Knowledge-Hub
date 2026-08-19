@@ -1,6 +1,7 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.document_processing.enums import (
@@ -20,8 +21,10 @@ class DocumentProcessingJobRepository:
         - Create processing jobs
         - Fetch jobs
         - Fetch jobs by document
+        - Fetch active jobs
         - Fetch latest job
         - Update job status
+        - Atomically claim jobs for processing
         - Increment processing attempts
         - Store processing errors
 
@@ -32,7 +35,7 @@ class DocumentProcessingJobRepository:
     def __init__(
         self,
         session: AsyncSession,
-    ):
+    ) -> None:
         self.session = session
 
     # =========================================================
@@ -102,14 +105,53 @@ class DocumentProcessingJobRepository:
                 DocumentProcessingJob.document_id == document_id,
                 DocumentProcessingJob.tenant_id == tenant_id,
             )
-            .order_by(
-                DocumentProcessingJob.created_at.desc()
-            )
+            .order_by(DocumentProcessingJob.created_at.desc())
         )
 
-        return list(
-            result.scalars().all()
+        return list(result.scalars().all())
+
+    # =========================================================
+    # GET ACTIVE JOB
+    # =========================================================
+
+    async def get_active_by_document(
+        self,
+        *,
+        document_id: UUID,
+        tenant_id: UUID,
+    ) -> DocumentProcessingJob | None:
+        """
+        Get the active processing job for a document
+        within a tenant.
+
+        Active jobs are:
+
+            PENDING
+            PROCESSING
+
+        Completed and failed jobs are not considered active.
+
+        Results are ordered from newest to oldest and limited
+        to one job.
+        """
+
+        result = await self.session.execute(
+            select(DocumentProcessingJob)
+            .where(
+                DocumentProcessingJob.document_id == document_id,
+                DocumentProcessingJob.tenant_id == tenant_id,
+                DocumentProcessingJob.status.in_(
+                    [
+                        DocumentProcessingStatus.PENDING,
+                        DocumentProcessingStatus.PROCESSING,
+                    ]
+                ),
+            )
+            .order_by(DocumentProcessingJob.created_at.desc())
+            .limit(1)
         )
+
+        return result.scalar_one_or_none()
 
     # =========================================================
     # GET LATEST JOB
@@ -124,6 +166,8 @@ class DocumentProcessingJobRepository:
         """
         Get the latest processing job for a document
         within a tenant.
+
+        The latest job can have any processing status.
         """
 
         result = await self.session.execute(
@@ -132,13 +176,86 @@ class DocumentProcessingJobRepository:
                 DocumentProcessingJob.document_id == document_id,
                 DocumentProcessingJob.tenant_id == tenant_id,
             )
-            .order_by(
-                DocumentProcessingJob.created_at.desc()
-            )
+            .order_by(DocumentProcessingJob.created_at.desc())
             .limit(1)
         )
 
         return result.scalar_one_or_none()
+
+    # =========================================================
+    # CLAIM FOR PROCESSING
+    # =========================================================
+
+    async def claim_for_processing(
+        self,
+        *,
+        job_id: UUID,
+        tenant_id: UUID,
+    ) -> DocumentProcessingJob | None:
+        """
+        Atomically claim a processing job.
+
+        A job can be claimed only when it is:
+
+            PENDING
+            or
+            FAILED
+
+        The database performs the status transition atomically:
+
+            PENDING/FAILED
+                ↓
+            PROCESSING
+
+        The processing attempt counter is incremented as part
+        of the same atomic UPDATE.
+
+        This prevents two workers from processing the same job
+        concurrently.
+
+        Returns:
+
+            DocumentProcessingJob:
+                The worker successfully claimed the job.
+
+            None:
+                The job was not claimable, usually because
+                another worker already claimed it or the job
+                is COMPLETED.
+        """
+
+        now = datetime.now(UTC)
+
+        result = await self.session.execute(
+            update(DocumentProcessingJob)
+            .where(
+                DocumentProcessingJob.id == job_id,
+                DocumentProcessingJob.tenant_id == tenant_id,
+                DocumentProcessingJob.status.in_(
+                    [
+                        DocumentProcessingStatus.PENDING,
+                        DocumentProcessingStatus.FAILED,
+                    ]
+                ),
+            )
+            .values(
+                status=DocumentProcessingStatus.PROCESSING,
+                attempts=DocumentProcessingJob.attempts + 1,
+                error_message=None,
+                started_at=now,
+                completed_at=None,
+            )
+            .returning(DocumentProcessingJob)
+        )
+
+        job = result.scalar_one_or_none()
+
+        if job is None:
+            return None
+
+        await self.session.flush()
+
+        return job
 
     # =========================================================
     # UPDATE STATUS
@@ -190,7 +307,11 @@ class DocumentProcessingJobRepository:
         """
         Increment processing attempts.
 
-        The job must belong to the specified tenant.
+        NOTE:
+
+        New processing code should use claim_for_processing()
+        instead. This method is retained for compatibility with
+        existing callers/tests.
         """
 
         result = await self.session.execute(

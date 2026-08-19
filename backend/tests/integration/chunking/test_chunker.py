@@ -113,7 +113,7 @@ def test_overlap_is_present():
 
     assert len(chunks) >= 2
 
-    for previous, current in zip(chunks, chunks[1:]):
+    for previous, current in zip(chunks, chunks[1:], strict=False):
         overlap = chunker._get_overlap_text(previous.text)
 
         if overlap:

@@ -12,14 +12,10 @@ class PDFExtractor:
         path = Path(file_path)
 
         if not path.is_file():
-            raise FileNotFoundError(
-                f"PDF file not found: {path}"
-            )
+            raise FileNotFoundError(f"PDF file not found: {path}")
 
         if path.suffix.lower() != ".pdf":
-            raise ValueError(
-                "Only PDF files are supported"
-            )
+            raise ValueError("Only PDF files are supported")
 
         try:
             document = pymupdf.open(path)
@@ -39,6 +35,4 @@ class PDFExtractor:
                 document.close()
 
         except pymupdf.FileDataError as exc:
-            raise ValueError(
-                f"Invalid or corrupted PDF: {path.name}"
-            ) from exc
+            raise ValueError(f"Invalid or corrupted PDF: {path.name}") from exc

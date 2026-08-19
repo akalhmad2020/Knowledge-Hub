@@ -48,9 +48,12 @@ class KnowledgeBaseService:
 
             return knowledge_base
 
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.repository.session.rollback()
-            raise
+
+            raise ValueError(
+                "Knowledge base with this name already exists"
+            ) from exc
 
     async def get_knowledge_base(
         self,
@@ -123,9 +126,12 @@ class KnowledgeBaseService:
 
             return knowledge_base
 
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.repository.session.rollback()
-            raise
+
+            raise ValueError(
+                "Knowledge base with this name already exists"
+            ) from exc
 
     async def delete_knowledge_base(
         self,
@@ -141,10 +147,9 @@ class KnowledgeBaseService:
         if knowledge_base is None:
             return None
 
-        await self.repository.delete(
-            knowledge_base
-        )
+        await self.repository.delete(knowledge_base)
 
         await self.repository.session.commit()
 
         return knowledge_base
+    

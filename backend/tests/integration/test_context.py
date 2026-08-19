@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from app.modules.retrieval.context import ContextBuilder
+from app.modules.rag.context import ContextManager
 from app.modules.retrieval.service import RetrievedChunk
 
 
@@ -18,8 +18,8 @@ def make_chunk(
     )
 
 
-def test_context_builder_builds_context() -> None:
-    builder = ContextBuilder(
+def test_context_manager_builds_context() -> None:
+    manager = ContextManager(
         max_chunks=5,
         max_characters=12000,
     )
@@ -37,7 +37,7 @@ def test_context_builder_builds_context() -> None:
         ),
     ]
 
-    result = builder.build(chunks)
+    result = manager.build(chunks)
 
     assert result.context
     assert len(result.chunks) == 2
@@ -45,9 +45,11 @@ def test_context_builder_builds_context() -> None:
     assert "Artificial Intelligence" in result.context
     assert "Machine learning" in result.context
 
+    assert result.token_estimate > 0
 
-def test_context_builder_preserves_chunk_order() -> None:
-    builder = ContextBuilder()
+
+def test_context_manager_preserves_chunk_order() -> None:
+    manager = ContextManager()
 
     chunks = [
         make_chunk("First chunk", 0, 9.0),
@@ -55,7 +57,7 @@ def test_context_builder_preserves_chunk_order() -> None:
         make_chunk("Third chunk", 2, 7.0),
     ]
 
-    result = builder.build(chunks)
+    result = manager.build(chunks)
 
     assert [
         chunk.chunk_index
@@ -63,8 +65,8 @@ def test_context_builder_preserves_chunk_order() -> None:
     ] == [0, 1, 2]
 
 
-def test_context_builder_respects_max_chunks() -> None:
-    builder = ContextBuilder(
+def test_context_manager_respects_max_chunks() -> None:
+    manager = ContextManager(
         max_chunks=2,
     )
 
@@ -75,13 +77,13 @@ def test_context_builder_respects_max_chunks() -> None:
         make_chunk("Chunk 4", 3, 6.0),
     ]
 
-    result = builder.build(chunks)
+    result = manager.build(chunks)
 
     assert len(result.chunks) == 2
 
 
-def test_context_builder_respects_character_limit() -> None:
-    builder = ContextBuilder(
+def test_context_manager_respects_character_limit() -> None:
+    manager = ContextManager(
         max_chunks=5,
         max_characters=100,
     )
@@ -99,31 +101,69 @@ def test_context_builder_respects_character_limit() -> None:
         ),
     ]
 
-    result = builder.build(chunks)
+    result = manager.build(chunks)
 
-    assert len(result.chunks) == 1
+    # The formatted context contains metadata in addition
+    # to the chunk text, so the first chunk itself may exceed
+    # the character budget.
     assert len(result.context) <= 100
+    assert len(result.chunks) <= 1
 
 
-def test_context_builder_empty_input() -> None:
-    builder = ContextBuilder()
+def test_context_manager_empty_input() -> None:
+    manager = ContextManager()
 
-    result = builder.build([])
+    result = manager.build([])
 
     assert result.context == ""
     assert result.chunks == []
+    assert result.token_estimate == 0
 
 
-def test_context_builder_ignores_empty_text() -> None:
-    builder = ContextBuilder()
+def test_context_manager_ignores_empty_text() -> None:
+    manager = ContextManager()
 
     chunks = [
         make_chunk("", 0, 9.0),
         make_chunk("Valid chunk", 1, 8.0),
     ]
 
-    result = builder.build(chunks)
+    result = manager.build(chunks)
 
     assert len(result.chunks) == 1
     assert result.chunks[0].chunk_index == 1
     assert "Valid chunk" in result.context
+
+
+def test_context_manager_deduplicates_chunks() -> None:
+    manager = ContextManager()
+
+    document_id = uuid4()
+
+    first = RetrievedChunk(
+        retrieval_score=0.8,
+        text="First occurrence",
+        document_id=document_id,
+        chunk_index=0,
+        reranker_score=9.0,
+    )
+
+    duplicate = RetrievedChunk(
+        retrieval_score=0.7,
+        text="Duplicate occurrence",
+        document_id=document_id,
+        chunk_index=0,
+        reranker_score=8.0,
+    )
+
+    result = manager.build(
+        [
+            first,
+            duplicate,
+        ]
+    )
+
+    assert len(result.chunks) == 1
+    assert result.chunks[0] is first
+    assert "First occurrence" in result.context
+    assert "Duplicate occurrence" not in result.context

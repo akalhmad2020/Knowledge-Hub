@@ -15,28 +15,20 @@ class TextChunker:
         chunk_overlap: int = 200,
     ):
         if chunk_size <= 0:
-            raise ValueError(
-                "chunk_size must be greater than 0"
-            )
+            raise ValueError("chunk_size must be greater than 0")
 
         if chunk_overlap < 0:
-            raise ValueError(
-                "chunk_overlap cannot be negative"
-            )
+            raise ValueError("chunk_overlap cannot be negative")
 
         if chunk_overlap >= chunk_size:
-            raise ValueError(
-                "chunk_overlap must be smaller than chunk_size"
-            )
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
 
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
 
         # New content that can be added to a chunk
         # after accounting for the overlap.
-        self.content_size = (
-            chunk_size - chunk_overlap
-        )
+        self.content_size = chunk_size - chunk_overlap
 
     def chunk_text(
         self,
@@ -55,7 +47,6 @@ class TextChunker:
         current_chunk = ""
 
         for paragraph in paragraphs:
-
             # A paragraph that fits into the current chunk.
             candidate = self._join_text(
                 current_chunk,
@@ -77,9 +68,7 @@ class TextChunker:
                 continue
 
             # Paragraph is too large.
-            paragraph_chunks = self._split_long_paragraph(
-                paragraph
-            )
+            paragraph_chunks = self._split_long_paragraph(paragraph)
 
             chunks.extend(paragraph_chunks)
 
@@ -134,11 +123,7 @@ class TextChunker:
             text,
         )
 
-        return [
-            paragraph.strip()
-            for paragraph in paragraphs
-            if paragraph.strip()
-        ]
+        return [paragraph.strip() for paragraph in paragraphs if paragraph.strip()]
 
     def _split_long_paragraph(
         self,
@@ -155,7 +140,6 @@ class TextChunker:
         current = ""
 
         for sentence in sentences:
-
             sentence = sentence.strip()
 
             if not sentence:
@@ -178,9 +162,7 @@ class TextChunker:
                 current = sentence
                 continue
 
-            sentence_chunks = self._split_by_words(
-                sentence
-            )
+            sentence_chunks = self._split_by_words(sentence)
 
             chunks.extend(sentence_chunks)
 
@@ -201,7 +183,6 @@ class TextChunker:
         current = ""
 
         for word in words:
-
             candidate = self._join_text(
                 current,
                 word,
@@ -246,14 +227,14 @@ class TextChunker:
         if len(text) <= self.chunk_overlap:
             return text
 
-        overlap = text[-self.chunk_overlap:]
+        overlap = text[-self.chunk_overlap :]
 
         # Avoid starting the overlap in the middle
         # of a word.
         first_space = overlap.find(" ")
 
         if first_space != -1:
-            overlap = overlap[first_space + 1:]
+            overlap = overlap[first_space + 1 :]
 
         return overlap.strip()
 
@@ -268,7 +249,6 @@ class TextChunker:
         result: list[TextChunk] = []
 
         for index, chunk in enumerate(chunks):
-
             chunk = chunk.strip()
 
             if not chunk:
@@ -280,9 +260,7 @@ class TextChunker:
             else:
                 previous_text = chunks[index - 1]
 
-                overlap = self._get_overlap_text(
-                    previous_text
-                )
+                overlap = self._get_overlap_text(previous_text)
 
                 final_text = self._join_text(
                     overlap,
@@ -293,7 +271,7 @@ class TextChunker:
             # because the base chunks are limited to
             # chunk_size - chunk_overlap.
             if len(final_text) > self.chunk_size:
-                final_text = final_text[:self.chunk_size]
+                final_text = final_text[: self.chunk_size]
 
                 # Avoid ending in the middle of a word.
                 last_space = final_text.rfind(" ")

@@ -2,7 +2,6 @@ import asyncio
 
 from app.infrastructure.pdf.extractor import PDFExtractor
 
-
 file_path = (
     "../storage/tenants/"
     "a750a086-4e2f-4176-8485-c56281c9a6e0/"

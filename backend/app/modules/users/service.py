@@ -27,9 +27,7 @@ class UserService:
         )
 
         if existing_user is not None:
-            raise ValueError(
-                "User with this email already exists"
-            )
+            raise ValueError("User with this email already exists")
 
         user = User(
             id=uuid4(),
@@ -48,9 +46,7 @@ class UserService:
         except IntegrityError:
             await self.session.rollback()
 
-            raise ValueError(
-                "Could not create user"
-            ) from None
+            raise ValueError("Could not create user") from None
 
     async def get_user_by_id(
         self,

@@ -1,8 +1,7 @@
 import asyncio
 
-from app.infrastructure.pdf.extractor import PDFExtractor
 from app.infrastructure.chunking.chunker import TextChunker
-
+from app.infrastructure.pdf.extractor import PDFExtractor
 
 FILE_PATH = (
     "../storage/tenants/"

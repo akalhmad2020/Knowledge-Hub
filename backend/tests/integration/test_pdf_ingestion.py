@@ -11,7 +11,6 @@ from app.infrastructure.vector_store.qdrant import QdrantService
 from app.modules.documents.chunk_repository import DocumentChunkRepository
 from app.modules.documents.ingestion import DocumentIngestionService
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 DOCUMENT_ID = UUID(

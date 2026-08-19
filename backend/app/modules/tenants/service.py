@@ -1,3 +1,4 @@
+
 from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +17,8 @@ class TenantService:
         self,
         name: str,
         slug: str,
+        *,
+        commit: bool = True,
     ) -> Tenant:
         existing_tenant = await self.repository.get_by_slug(slug)
 
@@ -31,12 +34,19 @@ class TenantService:
 
         try:
             tenant = await self.repository.create(tenant)
-            await self.session.commit()
+
+            if commit:
+                await self.session.commit()
+
             return tenant
 
         except IntegrityError:
             await self.session.rollback()
             raise
 
-    async def get_tenant(self, tenant_id: UUID) -> Tenant | None:
+    async def get_tenant(
+        self,
+        tenant_id: UUID,
+    ) -> Tenant | None:
         return await self.repository.get_by_id(tenant_id)
+

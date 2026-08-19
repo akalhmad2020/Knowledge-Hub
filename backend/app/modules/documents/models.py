@@ -2,8 +2,16 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+)
+from sqlalchemy.orm import (
+    Mapped,
+    mapped_column,
+)
 
 from app.infrastructure.database.base import Base
 
@@ -24,19 +32,28 @@ class Document(Base):
     )
 
     tenant_id: Mapped[UUID] = mapped_column(
-        ForeignKey("tenants.id", ondelete="CASCADE"),
+        ForeignKey(
+            "tenants.id",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )
 
     knowledge_base_id: Mapped[UUID] = mapped_column(
-        ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
+        ForeignKey(
+            "knowledge_bases.id",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )
 
     uploaded_by: Mapped[UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT"),
+        ForeignKey(
+            "users.id",
+            ondelete="RESTRICT",
+        ),
         nullable=False,
         index=True,
     )

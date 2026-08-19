@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, String
@@ -7,6 +8,10 @@ from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database.base import Base
+
+if TYPE_CHECKING:
+    from app.modules.chat.models import Conversation
+    from app.modules.knowledge_bases.models import KnowledgeBase
 
 
 class TenantStatus(StrEnum):
@@ -37,9 +42,7 @@ class Tenant(Base):
     status: Mapped[TenantStatus] = mapped_column(
         SQLEnum(
             TenantStatus,
-            values_callable=lambda enum_class: [
-                member.value for member in enum_class
-            ],
+            values_callable=lambda enum_class: [member.value for member in enum_class],
         ),
         nullable=False,
         default=TenantStatus.ACTIVE,
@@ -66,6 +69,12 @@ class Tenant(Base):
 
     knowledge_bases: Mapped[list["KnowledgeBase"]] = relationship(
         "KnowledgeBase",
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+    )
+
+    conversations: Mapped[list["Conversation"]] = relationship(
+        "Conversation",
         back_populates="tenant",
         cascade="all, delete-orphan",
     )

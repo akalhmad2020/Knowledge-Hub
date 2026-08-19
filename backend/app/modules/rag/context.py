@@ -5,14 +5,20 @@ from app.modules.retrieval.service import RetrievedChunk
 
 @dataclass(frozen=True)
 class ContextBuildResult:
+    """
+    Final context prepared for the LLM.
+    """
+
     chunks: list[RetrievedChunk]
+
     context: str
+
     token_estimate: int
 
 
 class ContextManager:
     """
-    Builds a clean context for the LLM.
+    Builds the final context for the LLM.
 
     Responsibilities:
 
@@ -20,7 +26,7 @@ class ContextManager:
               ↓
         Deduplication
               ↓
-        Adjacent chunk merging
+        Maximum chunk limit
               ↓
         Context size control
               ↓
@@ -32,16 +38,12 @@ class ContextManager:
         *,
         max_chunks: int = 5,
         max_characters: int = 12000,
-    ):
+    ) -> None:
         if max_chunks <= 0:
-            raise ValueError(
-                "max_chunks must be greater than zero"
-            )
+            raise ValueError("max_chunks must be greater than zero")
 
         if max_characters <= 0:
-            raise ValueError(
-                "max_characters must be greater than zero"
-            )
+            raise ValueError("max_characters must be greater than zero")
 
         self.max_chunks = max_chunks
         self.max_characters = max_characters
@@ -50,6 +52,11 @@ class ContextManager:
         self,
         chunks: list[RetrievedChunk],
     ) -> ContextBuildResult:
+        """
+        Build final context from already filtered chunks.
+
+        The chunks are expected to be ordered by relevance.
+        """
 
         if not chunks:
             return ContextBuildResult(
@@ -58,64 +65,58 @@ class ContextManager:
                 token_estimate=0,
             )
 
-        # --------------------------------------------------
+        # =========================================================
         # 1. Deduplicate
-        # --------------------------------------------------
+        # =========================================================
 
-        unique_chunks = self._deduplicate(
-            chunks
-        )
+        unique_chunks = self._deduplicate(chunks)
 
-        # --------------------------------------------------
-        # 2. Keep highest-ranked chunks
-        # --------------------------------------------------
+        # =========================================================
+        # 2. Respect max chunks
+        # =========================================================
 
-        unique_chunks = unique_chunks[
-            : self.max_chunks
-        ]
+        unique_chunks = unique_chunks[: self.max_chunks]
 
-        # --------------------------------------------------
-        # 3. Build context while respecting size
-        # --------------------------------------------------
+        # =========================================================
+        # 3. Respect character budget
+        # =========================================================
 
         selected: list[RetrievedChunk] = []
 
-        current_length = 0
-
         for chunk in unique_chunks:
+            if not chunk.text.strip():
+                continue
 
-            block = self._format_chunk(
-                index=len(selected) + 1,
-                chunk=chunk,
-            )
+            candidate_chunks = [
+                *selected,
+                chunk,
+            ]
 
-            block_length = len(block)
+            candidate_context = self._build_context(candidate_chunks)
 
-            if (
-                selected
-                and current_length + block_length
-                > self.max_characters
-            ):
+            if len(candidate_context) > self.max_characters:
+                # If no chunk can fit, return empty context.
+                if not selected:
+                    return ContextBuildResult(
+                        chunks=[],
+                        context="",
+                        token_estimate=0,
+                    )
+
                 break
 
             selected.append(chunk)
-            current_length += block_length
 
-        context = self._build_context(
-            selected
+        context = self._build_context(selected)
+
+        token_estimate = (
+            max(
+                1,
+                len(context) // 4,
+            )
+            if context
+            else 0
         )
-
-        # --------------------------------------------------
-        # 4. Rough token estimate
-        #
-        # English text is approximately 4 chars/token.
-        # This is intentionally only an estimate.
-        # --------------------------------------------------
-
-        token_estimate = max(
-            1,
-            len(context) // 4,
-        ) if context else 0
 
         return ContextBuildResult(
             chunks=selected,
@@ -127,13 +128,18 @@ class ContextManager:
     def _deduplicate(
         chunks: list[RetrievedChunk],
     ) -> list[RetrievedChunk]:
+        """
+        Remove duplicate document/chunk combinations.
+
+        Highest-ranked occurrence is preserved because
+        input chunks are already ordered.
+        """
 
         seen: set[tuple] = set()
 
         result: list[RetrievedChunk] = []
 
         for chunk in chunks:
-
             key = (
                 chunk.document_id,
                 chunk.chunk_index,
@@ -143,7 +149,6 @@ class ContextManager:
                 continue
 
             seen.add(key)
-
             result.append(chunk)
 
         return result
@@ -154,12 +159,11 @@ class ContextManager:
         index: int,
         chunk: RetrievedChunk,
     ) -> str:
+        """
+        Format one source for the LLM.
+        """
 
-        reranker_score = (
-            "N/A"
-            if chunk.reranker_score is None
-            else f"{chunk.reranker_score:.4f}"
-        )
+        reranker_score = "N/A" if chunk.reranker_score is None else f"{chunk.reranker_score:.4f}"
 
         return (
             f"[Source {index}]\n"
@@ -170,7 +174,7 @@ class ContextManager:
             f"Reranker Score: "
             f"{reranker_score}\n"
             f"Content:\n"
-            f"{chunk.text}"
+            f"{chunk.text.strip()}"
         )
 
     @classmethod
@@ -178,6 +182,9 @@ class ContextManager:
         cls,
         chunks: list[RetrievedChunk],
     ) -> str:
+        """
+        Build the final context string.
+        """
 
         return "\n\n".join(
             cls._format_chunk(

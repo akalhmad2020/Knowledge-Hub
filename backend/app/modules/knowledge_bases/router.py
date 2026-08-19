@@ -52,9 +52,7 @@ async def create_knowledge_base(
             detail=str(exc),
         ) from exc
 
-    return KnowledgeBaseResponse.model_validate(
-        knowledge_base
-    )
+    return KnowledgeBaseResponse.model_validate(knowledge_base)
 
 
 @router.get(
@@ -75,10 +73,7 @@ async def get_knowledge_bases(
     )
 
     return [
-        KnowledgeBaseResponse.model_validate(
-            knowledge_base
-        )
-        for knowledge_base in knowledge_bases
+        KnowledgeBaseResponse.model_validate(knowledge_base) for knowledge_base in knowledge_bases
     ]
 
 
@@ -107,9 +102,7 @@ async def get_knowledge_base(
             detail="Knowledge base not found",
         )
 
-    return KnowledgeBaseResponse.model_validate(
-        knowledge_base
-    )
+    return KnowledgeBaseResponse.model_validate(knowledge_base)
 
 
 @router.patch(
@@ -147,9 +140,7 @@ async def update_knowledge_base(
             detail="Knowledge base not found",
         )
 
-    return KnowledgeBaseResponse.model_validate(
-        knowledge_base
-    )
+    return KnowledgeBaseResponse.model_validate(knowledge_base)
 
 
 @router.delete(

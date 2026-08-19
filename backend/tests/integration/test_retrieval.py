@@ -1,9 +1,8 @@
-import pytest
 from uuid import UUID
 
-from app.modules.retrieval.service import RetrievedChunk
-from app.modules.retrieval.service import RetrieverService
+import pytest
 
+from app.modules.retrieval.service import RetrievedChunk, RetrieverService
 
 TENANT_ID = UUID(
     "a750a086-4e2f-4176-8485-c56281c9a6e0"
